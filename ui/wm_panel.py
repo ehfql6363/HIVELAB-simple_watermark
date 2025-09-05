@@ -149,7 +149,9 @@ class WmPanel(ttk.LabelFrame):
             row=2, column=1, columnspan=5, sticky="we", padx=(0, 4), pady=(4, 4)
         )
         ttk.Button(wm, text="찾기…", command=self._browse_font, style="secondary.TButton").grid(row=2, column=6, sticky="w", pady=(4, 4))
-        ttk.Button(wm, text="지우기", command=self._clear_font, style="secondary.TButton").grid(row=2, column=7, sticky="w", pady=(4, 4))
+        self.btn_font_clear = ttk.Button(wm, text="지우기", command=self._clear_font, style="secondary.TButton")
+        self.btn_font_clear.grid(row=2, column=7, sticky="w", pady=(4, 4))
+        self._place_apply_buttons_right(wm)
         self.var_font.trace_add("write", lambda *_: self._notify_change())
 
         # 스와치 동기
@@ -170,23 +172,42 @@ class WmPanel(ttk.LabelFrame):
         # 높이 제한용(옵션)
         self._max_height: Optional[int] = None
 
-        # --- 루트 적용/강제적용/초기화 버튼 바 ---
-        self.applybar = ttk.Frame(self)
-        self.applybar.pack(fill="x", pady=(8, 0))
-
-        # 오른쪽 정렬 스페이서
-        ttk.Frame(self.applybar).pack(side="left", fill="x", expand=True)
-
-        self.btn_apply = ttk.Button(self.applybar, text="적용", command=lambda: self._emit_apply("default"))
-        self.btn_apply.pack(side="right", padx=(6, 0))
-
-        self.btn_apply_force = ttk.Button(self.applybar, text="강제 적용", command=lambda: self._emit_apply("force"))
-        self.btn_apply_force.pack(side="right", padx=(6, 0))
-
-        self.btn_reset = ttk.Button(self.applybar, text="초기화", command=self._emit_reset)
-        self.btn_reset.pack(side="right", padx=(6, 0))
-
     # ───────── 외부 API ─────────
+    def _place_apply_buttons_right(self, wm_frame):
+        """
+        워터마크·배경(wm_frame) 패널의 오른쪽 끝(row=2, col=9)에
+        [적용][강제 적용][초기화]를 배치한다.
+        """
+
+        # 혹시 이전에 만든 인라인/하단 바가 남아있다면 제거
+        for name in ("_inline_actions", "applybar", "btnbar", "_btnbar", "buttons_bar", "btns_trailing"):
+            bar = getattr(self, name, None)
+            if bar:
+                try:
+                    bar.destroy()
+                except Exception:
+                    pass
+                try:
+                    delattr(self, name)
+                except Exception:
+                    pass
+
+        # 오른쪽 끝 셀에 컨테이너(해당 셀 내부에서 오른쪽 정렬)
+        self._actions_right = ttk.Frame(wm_frame)
+        self._actions_right.grid(row=2, column=9, sticky="e", padx=(6, 0), pady=(4, 4))
+
+        # 버튼 생성 (오른쪽에 ‘적용’이 가장 가깝도록 pack 순서를 역으로)
+        self.btn_reset = ttk.Button(self._actions_right, text="초기화", command=self._emit_reset)
+        self.btn_apply_force = ttk.Button(self._actions_right, text="강제 적용",
+                                          command=lambda: self._emit_apply("force"))
+        self.btn_apply = ttk.Button(self._actions_right, text="적용",
+                                    command=lambda: self._emit_apply("default"))
+
+        # 오른쪽 붙이기: 오른쪽부터 차례대로 쌓이도록 pack(side="right")
+        self.btn_reset.pack(side="right")
+        self.btn_apply_force.pack(side="right", padx=(0, 6))
+        self.btn_apply.pack(side="right", padx=(0, 6))
+
     def set_apply_handlers(self,
                            on_apply: Optional[Callable[[str], None]] = None,
                            on_reset: Optional[Callable[[], None]] = None):
