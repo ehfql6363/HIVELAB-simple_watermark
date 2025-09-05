@@ -245,8 +245,6 @@ class PostList(ttk.Frame):
             messagebox.showerror("입력창", f"Qt 입력 도우미를 찾을 수 없습니다:\n{helper}")
             return
 
-        self._ac_popup.hide()
-
         # 프로세스 시작
         cmd = [exe, "-u", helper, "--x", str(x), "--y", str(y), "--w", str(w), "--h", str(h), "--text", text0]
         try:
@@ -827,13 +825,29 @@ class PostList(ttk.Frame):
             self._ac_popup.hide()
 
     def _bind_inline_entry(self, entry_widget):
-        # 키 칠 때마다 후보 갱신
-        # entry_widget.bind("<KeyRelease>", self._on_inline_key, add="+")
-        # 포커스 잃으면 팝업 닫기
+        # 현재 텍스트(비어있어도 상관 없음)로 팝업을 즉시 갱신
+        def _show_ac_now(_=None, w=entry_widget):
+            try:
+                self._ac_target_entry = w
+                prefix = w.get() if w else ""
+            except Exception:
+                prefix = ""
+            try:
+                self._update_ac_from_text(w, prefix)
+            except Exception:
+                pass
+
+        # 클릭/포커스만 해도 상위 추천을 보여준다 (빈 문자열이면 top-N)
+        entry_widget.bind("<Button-1>", _show_ac_now, add="+")
+        entry_widget.bind("<FocusIn>", lambda _e: self.after_idle(_show_ac_now), add="+")
+
+        # 포커스 잃으면 닫기
         entry_widget.bind("<FocusOut>", lambda _e: self._ac_popup.hide(), add="+")
+
         # ↑/↓로 후보 이동
         entry_widget.bind("<Down>", lambda _e: (self._ac_popup.move_selection(+1), "break"), add="+")
         entry_widget.bind("<Up>", lambda _e: (self._ac_popup.move_selection(-1), "break"), add="+")
+
         # Enter: 팝업이 떠 있으면 자동완성 확정 / 아니면 기존 커밋 로직
         entry_widget.bind("<Return>", self._accept_ac_if_visible, add="+")
         entry_widget.bind("<Escape>", lambda _e: (self._ac_popup.hide(), "break"), add="+")
