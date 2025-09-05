@@ -28,8 +28,10 @@ class RootPanel(ttk.LabelFrame):
         # 상단 버튼바
         topbar = ttk.Frame(self)
         topbar.pack(fill="x", pady=(0, 6))
-        ttk.Label(topbar, text="루트").pack(side="left")
+        self.btn_select_all = ttk.Button(topbar, text="모두 선택", command=self.select_all)
+        self.btn_select_all.pack(side="left")
         ttk.Frame(topbar).pack(side="left", padx=6)
+
         self.btn_add = ttk.Button(topbar, text="루트 추가…", style="primary.TButton",
                                   command=self._add_root_dialog)
         self.btn_del = ttk.Button(topbar, text="삭제", style="danger.Outline.TButton",
@@ -330,6 +332,13 @@ class RootPanel(ttk.LabelFrame):
         self._notify_change()
         # 오타 없이 정상 호출
         self._refresh_scroll()
+
+    def select_all(self):
+        for row in self._rows:
+            try:
+                row["sel_var"].set(True)
+            except Exception:
+                pass
 
     def get_roots(self) -> List[RootConfig]:
         out: List[RootConfig] = []
