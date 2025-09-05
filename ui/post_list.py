@@ -7,8 +7,6 @@ from settings import AppSettings
 from services.autocomplete import AutocompleteIndex
 from util.ac_manager import ACManager
 from util.ac_popup import ACPopup
-import os, sys, json, threading, queue, subprocess
-
 from settings import IMAGES_VROOT  # 가상 루트 라벨링에 사용
 
 try:
@@ -72,9 +70,6 @@ class PostList(ttk.Frame):
         self._ac.rebuild(texts)
         self._ac_popup = ACPopup(self, on_pick=self._on_ac_pick)
         self._ac_target_entry = None
-
-        self._qt_sessions: dict[str, dict] = {}
-        self._qt_open = False
 
         # 스타일 약간 정리
         style = ttk.Style(self)
@@ -217,191 +212,6 @@ class PostList(ttk.Frame):
             pass
 
     # ---------- 데이터 채우기 ----------
-    def _qt_helper_path(self) -> str:
-        # qt_inline_input.py 경로 추적 (프로젝트/패키지 구조에 맞게 조정)
-        # ui/post_list.py 기준으로 상위 폴더에 qt_inline_input.py가 있다고 가정
-        return str((Path(__file__).resolve().parent.parent / "qt_inline_input.py"))
-
-    def _open_qt_editor_for(self, iid: str, entry_widget: ttk.Entry):
-        """지정 셀 위치에 Qt 입력창을 띄우고, 출력(JSON line)을 읽어 Tk에 반영."""
-        if not iid or iid not in self._wm_entry_vars:
-            return
-        # 셀 화면 좌표 계산
-        try:
-            x_local, y_local, w, h = self.tree.bbox(iid, self._wm_col_index)
-            x = self.tree.winfo_rootx() + x_local
-            y = self.tree.winfo_rooty() + y_local
-        except Exception:
-            # 폴백: 위젯 기준
-            x = entry_widget.winfo_rootx()
-            y = entry_widget.winfo_rooty()
-            w = entry_widget.winfo_width()
-            h = entry_widget.winfo_height()
-
-        text0 = self._wm_entry_vars[iid].get()
-        exe = sys.executable
-        helper = self._qt_helper_path()
-        if not os.path.exists(helper):
-            messagebox.showerror("입력창", f"Qt 입력 도우미를 찾을 수 없습니다:\n{helper}")
-            return
-
-        # 프로세스 시작
-        cmd = [exe, "-u", helper, "--x", str(x), "--y", str(y), "--w", str(w), "--h", str(h), "--text", text0]
-        try:
-            creationflags = 0
-            if sys.platform.startswith("win"):
-                creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0)  # 콘솔창 방지(선택)
-
-            proc = subprocess.Popen(
-                cmd,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.DEVNULL,  # ★ 여기!
-                text=True,
-                encoding="utf-8",
-                bufsize=1,
-                creationflags=creationflags
-            )
-        except Exception as e:
-            messagebox.showerror("입력창 실행 오류", str(e))
-            return
-
-        q: "queue.Queue[str]" = queue.Queue()
-        t = threading.Thread(target=self._qt_reader, args=(proc, q), daemon=True)
-        t.start()
-
-        # 세션 등록
-        self._qt_open = True
-        try:
-            entry_widget.state(["readonly"])  # 커서/깜박임 충돌 방지
-        except Exception:
-            pass
-        self._qt_sessions[iid] = {"proc": proc, "thread": t, "q": q, "entry": entry_widget}
-
-        # 폴링 시작
-        self._poll_qt_events(iid)
-
-    def _qt_reader(self, proc: subprocess.Popen, q: "queue.Queue[str]"):
-        """서브프로세스 stdout을 라인 단위로 큐에 넣음."""
-        try:
-            if not proc.stdout:
-                return
-            for line in proc.stdout:
-                line = (line or "").strip()
-                if line:
-                    q.put(line)
-        except Exception:
-            pass
-
-    def _poll_qt_events(self, iid: str):
-        """큐에서 이벤트를 꺼내어 처리. 프로세스 종료 시까지 재호출."""
-        sess = self._qt_sessions.get(iid)
-        if not sess:
-            return
-        q = sess["q"]
-        dirty = False
-        while True:
-            try:
-                line = q.get_nowait()
-            except queue.Empty:
-                break
-            try:
-                data = json.loads(line)
-            except Exception:
-                continue
-            ev = data.get("event")
-            if ev in ("preedit", "change"):
-                # preedit: 화면에 보이는 값(커밋+조합) → 자동완성만 갱신
-                # change : 커밋된 문자열 → 실제 값 업데이트
-                t = data.get("text", "")
-                if ev == "change":
-                    # Entry 내용 즉시 반영 (Undo 루프 방지 플래그 활용)
-                    var = self._wm_entry_vars.get(iid)
-                    if var is not None:
-                        ent = sess.get("entry")
-                        try:
-                            if ent:
-                                ent._live_apply_block = True  # type: ignore[attr-defined]
-                            var.set(t)
-                        finally:
-                            if ent:
-                                ent._live_apply_block = False  # type: ignore[attr-defined]
-                    # 모델 반영 (즉시)
-                    try:
-                        self._apply_wm_edit(iid, t)
-                    except Exception:
-                        pass
-                    dirty = True
-                else:  # preedit
-                    # 자동완성 팝업만 갱신
-                    ent = sess.get("entry")
-                    if ent:
-                        try:
-                            self._ac_target_entry = ent
-                            self._update_ac_from_text(ent, data.get("text", ""))
-                        except Exception:
-                            pass
-
-            elif ev in ("finish", "cancel"):
-                # finish: 최종 커밋됨, cancel: 취소
-                if ev == "finish":
-                    t = data.get("text", "")
-                    var = self._wm_entry_vars.get(iid)
-                    if var is not None:
-                        ent = sess.get("entry")
-                        try:
-                            if ent:
-                                ent._live_apply_block = True  # type: ignore[attr-defined]
-                            var.set(t)
-                        finally:
-                            if ent:
-                                ent._live_apply_block = False  # type: ignore[attr-defined]
-                    try:
-                        self._apply_wm_edit(iid, t)
-                    except Exception:
-                        pass
-                    dirty = True
-                # 정리
-                self._close_qt_session(iid)
-                break
-
-        # 필요 시 UI 리프레시
-        if dirty:
-            try:
-                self._refresh_wm_entries()
-            except Exception:
-                pass
-
-        # 아직 살아있으면 다음 폴링 예약
-        proc = sess.get("proc")
-        if proc and (proc.poll() is None):
-            self.after(15, lambda: self._poll_qt_events(iid))  # 60~66FPS 수준 폴링
-        else:
-            self._close_qt_session(iid)
-
-    def _close_qt_session(self, iid: str):
-        sess = self._qt_sessions.pop(iid, None)
-        try:
-            self._ac_popup.hide()
-        except Exception:
-            pass
-        self._qt_open = False
-        if not sess:
-            return
-        proc: subprocess.Popen = sess.get("proc")
-        ent: ttk.Entry = sess.get("entry")
-        if ent:
-            try:
-                ent.state(["!readonly"])
-                ent.focus_set()
-                ent.icursor("end")
-            except Exception:
-                pass
-        if proc and (proc.poll() is None):
-            try:
-                proc.terminate()
-            except Exception:
-                pass
-
     def _widget_is_descendant_of(self, w: tk.Widget | None, ancestor: tk.Widget | None) -> bool:
         if not w or not ancestor:
             return False
@@ -672,7 +482,8 @@ class PostList(ttk.Frame):
             var = tk.StringVar(value=self._get_raw_wm_for_iid(iid))
             style_name = self._entry_style_for_iid(iid)
             ent = ttk.Entry(self.tree, textvariable=var, style=style_name)
-            ent.bind("<FocusIn>", lambda _e, _iid=iid, _ent=ent: self._open_qt_editor_for(_iid, _ent), add="+")
+            ent.bind("<FocusIn>", lambda _e, _ent=ent: (setattr(self, "_ac_target_entry", _ent),
+                                                        self._update_ac_from_text(_ent, _ent.get())), add="+")
 
             # 1) IME hook 연결
             try:
@@ -780,16 +591,13 @@ class PostList(ttk.Frame):
             ent.bind("<Return>", _commit, add="+")
 
             def _commit_guarded(_=None, _iid=iid, _var=var, _ent=ent):
-                # 1) Qt 입력창 떠 있으면 중복 커밋 방지
-                if getattr(self, "_qt_open", False):
-                    return
-                # 2) 자동완성 팝업 떠 있으면 커밋 금지 (팝업 확정이 먼저 오도록)
+                # 1) 자동완성 팝업이 떠 있으면 커밋 금지 (팝업 확정이 먼저 오도록)
                 try:
                     if self._ac_popup and self._ac_popup.is_visible():
                         return
                 except Exception:
                     pass
-                # 3) 정상 커밋
+                # 2) 정상 커밋
                 _commit()
 
             ent.bind("<FocusOut>", _commit_guarded)
@@ -816,41 +624,91 @@ class PostList(ttk.Frame):
                     ent._live_apply_block = False
 
     def _update_ac_from_text(self, entry_widget, text: str):
-        results = self._ac.query(text or "", top_k=10)
+        # ESC 이후 재표시 억제 플래그가 켜져 있으면 그냥 숨기고 반환
+        if getattr(self, "_ac_suppressed", False):
+            try:
+                self._ac_popup.hide()
+            except Exception:
+                pass
+            return
+
+        try:
+            results = self._ac.query(text or "", top_k=10)
+        except Exception:
+            results = []
+
         choices = [t for (t, _s) in results]
         if choices:
-            # 위치 보정 위해 idle에 한 번 더
+            # 위치 보정을 위해 idle에서 표시
             self.after_idle(lambda: self._ac_popup.show_below(entry_widget, choices))
         else:
             self._ac_popup.hide()
 
     def _bind_inline_entry(self, entry_widget):
-        # 현재 텍스트(비어있어도 상관 없음)로 팝업을 즉시 갱신
-        def _show_ac_now(_=None, w=entry_widget):
+        # 포커스 들어오면 억제 해제 + 비어 있어도 추천 표시
+        def _on_focus_in(_e=None, w=entry_widget):
+            setattr(self, "_ac_suppressed", False)
             try:
                 self._ac_target_entry = w
-                prefix = w.get() if w else ""
-            except Exception:
-                prefix = ""
-            try:
-                self._update_ac_from_text(w, prefix)
+                self._update_ac_from_text(w, w.get())
             except Exception:
                 pass
 
-        # 클릭/포커스만 해도 상위 추천을 보여준다 (빈 문자열이면 top-N)
-        entry_widget.bind("<Button-1>", _show_ac_now, add="+")
-        entry_widget.bind("<FocusIn>", lambda _e: self.after_idle(_show_ac_now), add="+")
+        # 클릭만 해도 즉시 추천 표시
+        def _on_mouse(_e=None, w=entry_widget):
+            setattr(self, "_ac_suppressed", False)
+            try:
+                self._ac_target_entry = w
+                self._update_ac_from_text(w, w.get())
+            except Exception:
+                pass
 
-        # 포커스 잃으면 닫기
+        # 타이핑할 때마다 추천 갱신(네비/ESC 등은 무시)
+        def _on_key(e, w=entry_widget):
+            ks = getattr(e, "keysym", "")
+            if ks in ("Escape", "Return", "Up", "Down", "Tab", "Shift_L", "Shift_R",
+                      "Control_L", "Control_R", "Alt_L", "Alt_R", "Super_L", "Super_R"):
+                return
+            setattr(self, "_ac_suppressed", False)
+            try:
+                self._ac_target_entry = w
+                self._update_ac_from_text(w, w.get())
+            except Exception:
+                pass
+
+        # ESC: 팝업 닫고 다음 FocusIn 전까지 재표시 억제
+        def _on_escape(_e=None):
+            setattr(self, "_ac_suppressed", True)
+            try:
+                self._ac_popup.hide()
+            except Exception:
+                pass
+            return "break"
+
+        # ↑/↓ 이동은 'break'를 명시적으로 리턴
+        def _on_down(_e=None):
+            try:
+                self._ac_popup.move_selection(+1)
+            except Exception:
+                pass
+            return "break"
+
+        def _on_up(_e=None):
+            try:
+                self._ac_popup.move_selection(-1)
+            except Exception:
+                pass
+            return "break"
+
+        entry_widget.bind("<FocusIn>", _on_focus_in, add="+")
+        entry_widget.bind("<Button-1>", _on_mouse, add="+")
+        entry_widget.bind("<KeyRelease>", _on_key, add="+")
+        entry_widget.bind("<Escape>", lambda e: _on_escape(), add="+")
+        entry_widget.bind("<Down>", lambda e: _on_down(), add="+")
+        entry_widget.bind("<Up>", lambda e: _on_up(), add="+")
         entry_widget.bind("<FocusOut>", lambda _e: self._ac_popup.hide(), add="+")
-
-        # ↑/↓로 후보 이동
-        entry_widget.bind("<Down>", lambda _e: (self._ac_popup.move_selection(+1), "break"), add="+")
-        entry_widget.bind("<Up>", lambda _e: (self._ac_popup.move_selection(-1), "break"), add="+")
-
-        # Enter: 팝업이 떠 있으면 자동완성 확정 / 아니면 기존 커밋 로직
+        # Enter: 팝업이 떠 있으면 자동완성 확정 / 아니면 기존 커밋 로직 유지
         entry_widget.bind("<Return>", self._accept_ac_if_visible, add="+")
-        entry_widget.bind("<Escape>", lambda _e: (self._ac_popup.hide(), "break"), add="+")
 
     def _accept_ac_if_visible(self, e):
         """
