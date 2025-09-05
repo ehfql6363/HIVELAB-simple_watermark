@@ -46,12 +46,31 @@ class MainWindow(BaseTk):
         self.posts: Dict[str, dict] = {}
 
         try:
-            self._style = tb.Style()  # 혹은 ttk.Style()
-            # 테마를 강제로 바꾸고 싶다면: tb.Style("flatly") 등
-            self._style.configure("TButton", padding=(10, 6))
+            self._style = tb.Style()  # tb.Style() 또는 ttk.Style()
+            style = self._style
             self._style.configure("Treeview.Heading", font=("", 10, "bold"))
         except Exception:
-            pass
+            style = ttk.Style()
+
+        PAD = (10, 6)
+        BORDER = 2
+
+        variants = [
+            # 기본
+            "TButton",
+            # 솔리드 부트스타일
+            "primary.TButton", "secondary.TButton", "success.TButton",
+            "info.TButton", "warning.TButton", "danger.TButton",
+            # 아웃라인
+            "primary.Outline.TButton", "secondary.Outline.TButton", "success.Outline.TButton",
+            "info.Outline.TButton", "warning.Outline.TButton", "danger.Outline.TButton",
+        ]
+
+        for name in variants:
+            try:
+                style.configure(name, padding=PAD, borderwidth=BORDER)
+            except Exception:
+                pass
 
         self.app_settings = AppSettings.load()
         self._wm_anchor: Tuple[float, float] = tuple(self.app_settings.wm_anchor)

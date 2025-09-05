@@ -197,11 +197,11 @@ class WmPanel(ttk.LabelFrame):
         self._actions_right.grid(row=2, column=9, sticky="e", padx=(6, 0), pady=(4, 4))
 
         # 버튼 생성 (오른쪽에 ‘적용’이 가장 가깝도록 pack 순서를 역으로)
-        self.btn_reset = ttk.Button(self._actions_right, text="초기화", command=self._emit_reset)
+        self.btn_reset = ttk.Button(self._actions_right, text="초기화", command=self._emit_reset, style="secondary.TButton")
         self.btn_apply_force = ttk.Button(self._actions_right, text="강제 적용",
-                                          command=lambda: self._emit_apply("force"))
+                                          command=lambda: self._emit_apply("force"), style="warning.TButton")
         self.btn_apply = ttk.Button(self._actions_right, text="적용",
-                                    command=lambda: self._emit_apply("default"))
+                                    command=lambda: self._emit_apply("default"), style="default.TButton")
 
         # 오른쪽 붙이기: 오른쪽부터 차례대로 쌓이도록 pack(side="right")
         self.btn_reset.pack(side="right")

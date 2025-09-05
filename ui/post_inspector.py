@@ -91,11 +91,11 @@ class PostInspector(ttk.LabelFrame):
 
         # ⬇ 버튼: 적용(비덮어쓰기) / 강제 적용(모두 덮기) / 초기화
         ttk.Button(self, text="적용", command=lambda: self._apply('default'))\
-            .grid(row=row, column=0, sticky="we", pady=(8, 0))
-        ttk.Button(self, text="강제 적용", command=lambda: self._apply('force'))\
-            .grid(row=row, column=1, sticky="we", pady=(8, 0))
-        ttk.Button(self, text="초기화(상위값 따르기)", command=self._reset_clicked)\
-            .grid(row=row, column=2, sticky="we", pady=(8, 0)); row += 1
+            .grid(row=row, column=0, sticky="we", pady=(9, 2))
+        ttk.Button(self, text="강제 적용", command=lambda: self._apply('force'), style="warning.TButton")\
+            .grid(row=row, column=1, sticky="we", pady=(7, 0))
+        ttk.Button(self, text="초기화(상위값 따르기)", command=self._reset_clicked, style="secondary.TButton")\
+            .grid(row=row, column=2, sticky="we", pady=(7, 0)); row += 1
 
         for c in range(3):
             self.columnconfigure(c, weight=1)
