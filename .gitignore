@@ -61,6 +61,7 @@ htmlcov/
 settings.json
 installer/
 keys/
+*.fsqpub
 
 # 주피터
 .ipynb_checkpoints/
