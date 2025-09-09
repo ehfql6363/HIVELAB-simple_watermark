@@ -59,6 +59,7 @@ htmlcov/
 .pyright/
 *.spec
 settings.json
+installer/
 
 # 주피터
 .ipynb_checkpoints/
