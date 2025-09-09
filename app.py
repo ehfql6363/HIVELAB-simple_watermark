@@ -1,47 +1,36 @@
 # app.py
-# -*- coding: utf-8 -*-
 from __future__ import annotations
-
+from PySide6.QtWidgets import QApplication
+from ui.main_window import MainWindow
+from security.license_gate import ensure_activated
 import sys
 
-APP_VERSION = "2.8"  # 'v' 없이 security와 통일
+APP_VERSION = "2.8"
 
 def _license_gate_or_exit() -> bool:
+    from security.license_gate import ensure_activated
+    return bool(ensure_activated(current_version=APP_VERSION.lstrip("v")))
+
+def main():
+    app = QApplication(sys.argv)
+
+    # ★ 여기서 먼저 라이선스 통과 여부 확인
+    if not ensure_activated(app, current_version="1.2"):
+        # 사용자가 취소했거나, 라이선스가 끝내 유효하지 않음 → 종료
+        return 0
+
+    import ttkbootstrap as tb
+    from controller import AppController
+    from ui.main_window import MainWindow
+
+    win = MainWindow(AppController)
+
     try:
-        from security.license_gate import ensure_activated
-    except Exception as e:
-        print("[license] import 실패:", e)
-        return False
-    try:
-        return bool(ensure_activated(current_version=APP_VERSION))
-    except Exception as e:
-        print("[license] 게이트 오류:", e)
-        return False
+        tb.Style("flatly")                 # ✅ 루트 생성 후 테마 적용
+    except Exception:
+        pass
+    return win.mainloop()
+
 
 if __name__ == "__main__":
-    print("[boot] license gate 시작")
-    if not _license_gate_or_exit():
-        sys.exit(0)
-
-    try:
-        import ttkbootstrap as tb
-        from controller import AppController
-        from ui.main_window import MainWindow
-    except Exception as e:
-        print("모듈 import 오류:", e)
-        raise
-
-    # ⚠️ 여기서 Style()을 호출하면 내부적으로 root가 필요함.
-    #    따라서 MainWindow(=Tk 생성) 이후에 테마를 입히거나,
-    #    MainWindow 내부에서 Style("flatly")를 호출하세요.
-    try:
-        app = MainWindow(AppController())
-        # 메인 루트가 생긴 뒤에 테마 적용
-        try:
-            tb.Style("flatly")
-        except Exception:
-            pass
-        app.mainloop()
-    except Exception as e:
-        print("앱 실행 중 오류:", e)
-        raise
+    sys.exit(main())

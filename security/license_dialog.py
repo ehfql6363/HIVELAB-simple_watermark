@@ -1,211 +1,205 @@
-# security/license_dialog.py
 from __future__ import annotations
 
-import tkinter as tk
-from tkinter import ttk, messagebox
+import re
+from pathlib import Path
 from typing import Optional
 
-from security.license import (
-    validate_license_text,
-    save_license_to_disk,
+from PySide6.QtGui import (
+    QDropEvent, QDragEnterEvent, QKeySequence, QShortcut, QFont, QGuiApplication
 )
-try:
-    from security.fingerprint import compute_fingerprint
-except Exception:
-    def compute_fingerprint() -> str:
-        return "(fingerprint unavailable)"
+from PySide6.QtWidgets import (
+    QDialog, QVBoxLayout, QLabel, QLineEdit, QHBoxLayout, QFileDialog, QTextEdit
+)
+
+from security.fingerprint import compute_fingerprint
+from security.license import validate_license_text, save_license_to_disk
+from style.fluent import PrimaryPushButton, PushButton, InfoBar
+
+APP_VERSION = "1.2"  # 앱 버전과 맞춰 주세요
 
 
-class LicenseDialogTk:
-    """
-    Tkinter 순정 라이선스 다이얼로그.
-    - show_modal() -> True/False
-    - OK 시 내부적으로 validate + save
-    """
-    def __init__(self, master: tk.Misc, app_version: str = ""):
-        self.master = master
-        self.app_version = app_version
+# ---------- 강력 디코더: 파일을 어떤 인코딩으로든 최대한 안전하게 텍스트로 ----------
+_HIDDEN_CHARS_RE = re.compile(r"[\ufeff\u200b\u200c\u200d\u2060]+")
 
-        self._top: Optional[tk.Toplevel] = None
-        self._var_pin = tk.StringVar()
-        self._txt_license: Optional[tk.Text] = None
-
-        self.last_license_text: str = ""
-        self.last_pin_text: str = ""
-
-        # ✅ 추가: 성공 여부 플래그
-        self._result_ok: bool = False
-
-        # 지문 복사용 캐시
-        self._fp_value: str = ""
-
-    # ---------- public ----------
-    def show_modal(self) -> bool:
-        self._build_ui()
-        top = self._top
-        assert top is not None
-
+def _read_text_robust(path: str) -> str:
+    data = Path(path).read_bytes()
+    for enc in ("utf-8", "utf-8-sig", "utf-16-le", "utf-16-be"):
         try:
-            parent = self.master.winfo_toplevel()
-            if getattr(parent, "winfo_viewable", None) and parent.winfo_viewable():
-                top.transient(parent)
+            s = data.decode(enc)
+            break
         except Exception:
-            pass
+            continue
+    else:
+        s = data.decode("latin-1", errors="ignore")
 
-        self._center_on_parent(top)
-        top.update_idletasks()
-        top.deiconify()
-        top.lift()
-        try:
-            top.attributes("-topmost", True)
-            top.after(100, lambda: top.attributes("-topmost", False))
-        except Exception:
-            pass
-        try:
-            top.focus_force()
-        except Exception:
-            pass
+    s = s.replace("\r\n", "\n").replace("\r", "\n")
+    s = _HIDDEN_CHARS_RE.sub("", s)
+    return s.strip()
 
-        def on_close():
-            self._result_ok = False
-            try: top.grab_release()
-            except Exception: pass
-            top.destroy()
 
-        top.protocol("WM_DELETE_WINDOW", on_close)
-        try: top.grab_set()
-        except Exception: pass
+# ---------- 드래그&드롭으로 '파일 내용'을 받아들이는 QTextEdit ----------
+class LicenseDropTextEdit(QTextEdit):
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setAcceptDrops(True)
+        self.setPlaceholderText(
+            "여기에 라이선스 파일을 드롭하거나, 라이선스 텍스트를 붙여넣으세요.\n"
+            "(JSON 또는 JSON\\n--SIG--\\nbase64sig)"
+        )
 
-        try: self._txt_license.focus_set()
-        except Exception: pass
+    def dragEnterEvent(self, e: QDragEnterEvent):
+        md = e.mimeData()
+        if md.hasUrls() or md.hasText():
+            e.acceptProposedAction()
+        else:
+            super().dragEnterEvent(e)
 
-        def _force_visible_fallback():
-            if not top.winfo_viewable():
-                try: top.transient("")
-                except Exception: pass
-                self._center_on_parent(top)
-                top.update_idletasks()
-                top.deiconify()
-                top.lift()
-
-        top.after(120, _force_visible_fallback)
-
-        top.wait_window()
-        return bool(self._result_ok)
-
-    # ---------- ui ----------
-    def _build_ui(self):
-        if self._top and self._top.winfo_exists():
-            try: self._top.destroy()
-            except Exception: pass
-
-        self._top = tk.Toplevel(self.master)
-        self._top.withdraw()
-        self._top.title("라이선스 활성화")
-        self._top.resizable(True, True)
-
-        frm = ttk.Frame(self._top, padding=12)
-        frm.pack(fill="both", expand=True)
-
-        hdr = ttk.Frame(frm)
-        hdr.pack(fill="x", pady=(0, 8))
-        ttk.Label(hdr, text=f"앱 라이선스 인증 (v{self.app_version})", font=("", 12, "bold")).pack(side="left")
-
-        # 지문
-        fp = compute_fingerprint()
-        self._fp_value = fp
-        fp_frame = ttk.LabelFrame(frm, text="PC 지문", padding=(8, 6))
-        fp_frame.pack(fill="x", pady=(0, 8))
-        ttk.Label(fp_frame, text=fp, foreground="#555").pack(side="left")
-        ttk.Button(fp_frame, text="복사", command=self._copy_fingerprint).pack(side="left", padx=(8, 0))
-
-        # 라이선스 텍스트
-        lic_frame = ttk.LabelFrame(frm, text="라이선스 텍스트 붙여넣기", padding=(8, 6))
-        lic_frame.pack(fill="both", expand=True, pady=(0, 8))
-        self._txt_license = tk.Text(lic_frame, height=10, wrap="word")
-        self._txt_license.pack(fill="both", expand=True)
-        btns1 = ttk.Frame(lic_frame); btns1.pack(fill="x", pady=(6, 0))
-        ttk.Button(btns1, text="클립보드에서 붙여넣기", command=self._paste_clip).pack(side="left")
-
-        # PIN
-        pinf = ttk.Frame(frm); pinf.pack(fill="x", pady=(0, 8))
-        ttk.Label(pinf, text="PIN (있을 때만):").pack(side="left")
-        ttk.Entry(pinf, textvariable=self._var_pin, show="•", width=24).pack(side="left", padx=(6, 0))
-
-        # 하단 버튼
-        bar = ttk.Frame(frm); bar.pack(fill="x")
-        ttk.Frame(bar).pack(side="left", fill="x", expand=True)
-        ttk.Button(bar, text="확인", command=self._on_ok).pack(side="right")
-        ttk.Button(bar, text="취소", command=self._on_cancel).pack(side="right", padx=(0, 6))
-
-        self._top.bind("<Escape>", lambda e: self._on_cancel())
-        self._top.bind("<Return>", lambda e: self._on_ok())
-
-    def _center_on_parent(self, top: tk.Toplevel):
-        try:
-            top.update_idletasks()
-            pw, ph = max(top.winfo_width(), 420), max(top.winfo_height(), 320)
-            try:
-                px, py = self.master.winfo_rootx(), self.master.winfo_rooty()
-                sw, sh = self.master.winfo_width(), self.master.winfo_height()
-                if sw <= 0 or sh <= 0: raise RuntimeError
-                x = px + (sw - pw) // 2; y = py + (sh - ph) // 2
-            except Exception:
-                sw, sh = top.winfo_screenwidth(), top.winfo_screenheight()
-                x = (sw - pw) // 2; y = (sh - ph) // 2
-            top.geometry(f"{pw}x{ph}+{max(0,x)}+{max(0,y)}")
-        except Exception:
-            pass
-
-    # ---------- actions ----------
-    def _paste_clip(self):
-        try:
-            txt = self._top.clipboard_get()
-            self._txt_license.delete("1.0", "end")
-            self._txt_license.insert("1.0", txt)
-        except Exception:
-            pass
-
-    def _copy_fingerprint(self):
-        if not self._top: return
-        try:
-            fp = self._fp_value or compute_fingerprint()
-            self._top.clipboard_clear()
-            self._top.clipboard_append(fp)
-            messagebox.showinfo("복사됨", "PC 지문을 클립보드에 복사했습니다.", parent=self._top)
-        except Exception as e:
-            messagebox.showerror("복사 실패", f"지문을 복사할 수 없습니다.\n{e}", parent=self._top)
-
-    def _on_cancel(self):
-        if not self._top: return
-        self._result_ok = False
-        try: self._top.grab_release()
-        except Exception: pass
-        self._top.destroy()
-
-    def _on_ok(self):
-        if not self._top: return
-        txt = (self._txt_license.get("1.0", "end") if self._txt_license else "").strip()
-        pin = (self._var_pin.get() or "").strip()
-        if not txt:
-            messagebox.showinfo("라이선스", "라이선스 텍스트를 붙여넣어 주세요.", parent=self._top)
+    def dropEvent(self, e: QDropEvent):
+        md = e.mimeData()
+        # 1) 파일 드롭 우선
+        if md.hasUrls():
+            for u in md.urls():
+                p = u.toLocalFile()
+                if p and Path(p).is_file():
+                    try:
+                        text = _read_text_robust(p)
+                        self.setPlainText(text)
+                        InfoBar.success(title="불러오기", content="파일에서 라이선스를 불러왔습니다.", parent=self.window())
+                        e.acceptProposedAction()
+                        return
+                    except Exception as ex:
+                        InfoBar.error(title="오류", content=f"파일 읽기 실패: {ex}", parent=self.window())
+                        e.acceptProposedAction()
+                        return
+        # 2) 일반 텍스트 드롭
+        if md.hasText():
+            self.insertPlainText(md.text())
+            e.acceptProposedAction()
             return
+        super().dropEvent(e)
 
-        ok, msg, _payload = validate_license_text(txt, self.app_version, pin)
+
+class LicenseDialog(QDialog):
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle("라이선스 인증")
+        self.resize(600, 520)
+
+        root = QVBoxLayout(self)
+
+        head = QLabel("이 PC에서 사용할 라이선스를 입력하세요.")
+        head.setWordWrap(True)
+        root.addWidget(head)
+
+        # --- PC 지문 표시 + 복사 ---
+        fp_row = QHBoxLayout()
+        fp_label = QLabel("이 PC 지문:")
+        self.fpEdit = QLineEdit(self)
+        self.fpEdit.setReadOnly(True)
+        self.fpEdit.setText(compute_fingerprint())
+        mono = QFont("Consolas")
+        mono.setStyleHint(QFont.Monospace)
+        self.fpEdit.setFont(mono)
+
+        self.copyFpBtn = PushButton("복사")
+        self.copyFpBtn.clicked.connect(self.onCopyFingerprint)
+
+        fp_row.addWidget(fp_label)
+        fp_row.addWidget(self.fpEdit, 1)
+        fp_row.addWidget(self.copyFpBtn)
+        root.addLayout(fp_row)
+
+        # --- 라이선스 입력(드롭/붙여넣기 지원) ---
+        self.licEdit = LicenseDropTextEdit(self)
+        root.addWidget(self.licEdit, 1)
+
+        # --- PIN(비밀번호) ---
+        self.pinEdit = QLineEdit(self)
+        self.pinEdit.setEchoMode(QLineEdit.Password)
+        self.pinEdit.setPlaceholderText("비밀번호(PIN, 선택)")
+        root.addWidget(self.pinEdit)
+
+        # --- 버튼들 ---
+        row = QHBoxLayout()
+        self.loadBtn = PushButton("파일에서 불러오기")
+        self.loadBtn.clicked.connect(self.onLoadFile)
+        row.addWidget(self.loadBtn)
+
+        self.okBtn = PrimaryPushButton("확인")
+        self.okBtn.clicked.connect(self.onConfirm)
+        # 엔터 제출: 기본 버튼 지정
+        self.okBtn.setDefault(True)
+        self.okBtn.setAutoDefault(True)
+        row.addWidget(self.okBtn)
+
+        self.cancelBtn = PushButton("취소")
+        self.cancelBtn.clicked.connect(self.reject)
+        row.addWidget(self.cancelBtn)
+
+        root.addLayout(row)
+
+        # 단축키
+        QShortcut(QKeySequence("Ctrl+O"), self, activated=self.onLoadFile)
+        QShortcut(QKeySequence("Ctrl+Return"), self, activated=self.onConfirm)
+        QShortcut(QKeySequence("Ctrl+Shift+C"), self, activated=self.onCopyFingerprint)
+        # 엔터(일반/넘패드) → 텍스트 상자에 포커스가 없을 때만 확인
+        QShortcut(QKeySequence("Return"), self, activated=self._submitIfAllowed)
+        QShortcut(QKeySequence("Enter"), self, activated=self._submitIfAllowed)
+        # PIN 칸에서 엔터
+        self.pinEdit.returnPressed.connect(self.onConfirm)
+
+        self.validated_payload: Optional[dict] = None
+        self.saved_path: Optional[Path] = None
+
+    # ---------- 엔터 제출 보호(텍스트 박스에서는 줄바꿈 유지) ----------
+    def _submitIfAllowed(self):
+        if self.licEdit.hasFocus():
+            # 라이선스 텍스트 상자에서는 엔터가 줄바꿈으로 동작해야 하므로 무시
+            return
+        self.onConfirm()
+
+    # ---------- 지문 복사 ----------
+    def onCopyFingerprint(self):
+        text = self.fpEdit.text().strip()
+        QGuiApplication.clipboard().setText(text)
+        InfoBar.success(title="복사", content="지문이 클립보드에 복사되었습니다.", parent=self)
+
+    # ---------- 파일에서 불러오기 ----------
+    def onLoadFile(self):
+        path, _ = QFileDialog.getOpenFileName(self, "라이선스 파일 선택", "", "All Files (*);;Text (*.txt *.lic)")
+        if not path:
+            return
+        try:
+            text = _read_text_robust(path)
+            self.licEdit.setPlainText(text)
+            InfoBar.success(title="불러오기", content="파일에서 라이선스를 불러왔습니다.", parent=self)
+        except Exception as e:
+            InfoBar.error(title="오류", content=f"파일 읽기 실패: {e}", parent=self)
+
+    # ---------- 확인(검증 + 저장) ----------
+    def onConfirm(self):
+        # 사용자가 경로 문자열을 붙여넣었을 수도 있으니, 경로면 파일 내용으로 교체
+        raw = (self.licEdit.toPlainText() or "").strip()
+        txt = raw
+        # file:// 드롭 대비
+        p = Path(raw.replace("file:///", "").replace("file://", ""))
+
+        if len(raw) < 260 and p.is_file():  # 경로처럼 보이고 실제 파일이면
+            try:
+                txt = _read_text_robust(str(p))
+                self.licEdit.setPlainText(txt)
+            except Exception as e:
+                InfoBar.error(title="오류", content=f"파일 읽기 실패: {e}", parent=self)
+                return
+
+        pin = (self.pinEdit.text() or "")
+        ok, msg, payload = validate_license_text(txt, APP_VERSION, pin if pin != "" else None)
         if not ok:
-            messagebox.showerror("라이선스", msg or "검증에 실패했습니다.", parent=self._top)
+            InfoBar.error(title="인증 실패", content=msg, parent=self)
             return
 
         path = save_license_to_disk(txt)
-        if not path:
-            messagebox.showwarning("라이선스", "검증은 성공했지만 디스크 저장에 실패했습니다.", parent=self._top)
-
-        self.last_license_text = txt
-        self.last_pin_text = pin
-
-        # ✅ 성공 플래그 세팅
-        self._result_ok = True
-
-        try: self._top.grab_release()
-        except Exception: pass
-        self._top.destroy()
+        self.validated_payload = payload
+        self.saved_path = path
+        InfoBar.success(title="인증 성공", content="라이선스가 저장되었습니다.", parent=self)
+        self.accept()
