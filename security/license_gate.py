@@ -10,7 +10,7 @@ from security.license import (
 from security.license_dialog import LicenseDialog
 
 # 앱 버전은 프로젝트의 실제 버전과 맞춰 주세요
-APP_VERSION = "1.2"
+APP_VERSION = "2.8"
 
 
 def _try_auto_validate(current_version: str) -> bool:
