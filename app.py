@@ -1,9 +1,11 @@
 # app.py
 from __future__ import annotations
-from PySide6.QtWidgets import QApplication
-from ui.main_window import MainWindow
-from security.license_gate import ensure_activated
+
 import sys
+
+from PySide6.QtWidgets import QApplication
+
+from security.license_gate import ensure_activated
 
 APP_VERSION = "2.8"
 
