@@ -60,6 +60,7 @@ htmlcov/
 *.spec
 settings.json
 installer/
+keys/
 
 # 주피터
 .ipynb_checkpoints/
