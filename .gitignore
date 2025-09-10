@@ -82,3 +82,7 @@ export/                 # 출력물(리사이즈/워터마크 결과)
 # 폰트 자산을 레포에서 제외하려면 활성화:
 # data/fonts/*
 # !data/fonts/.keep      # 디렉토리 유지용 더미파일만 트래킹
+
+keys/
+installer/
+*.fsqpub
